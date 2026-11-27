@@ -1,1 +1,225 @@
 
+# ============================================================
+# APPLICATION DELIVERY ORCHESTRATOR
+# Responsibility:
+# Centrally controls the complete application delivery process.
+# Calls independent child pipelines in sequential order.
+# ============================================================
+
+pipeline:
+  name: Application Delivery Orchestrator
+  identifier: app_delivery_orchestrator
+
+  description: >-
+    Central orchestrator responsible for coordinating
+    application build, package, containerization,
+    release tagging and release promotion.
+
+  projectIdentifier: <+project.identifier>
+  orgIdentifier: <+org.identifier>
+
+  tags:
+    managed-by: pipeline-orchestrator
+
+  # ----------------------------------------------------------
+  # PIPELINE VARIABLES
+  # Control which delivery stages should execute.
+  # ----------------------------------------------------------
+  variables:
+
+    # Receives the application branch from the entry pipeline.
+    - name: app_branch
+      type: String
+      description: Application branch to build.
+      value: <+input>
+
+    # Enables or skips application build and verification.
+    - name: run_build_verify
+      type: String
+      description: Run application build and verification.
+      value: <+input>.default(true)
+
+    # Enables or skips artifact packaging and publishing.
+    - name: run_package_publish
+      type: String
+      description: Run package and publish.
+      value: <+input>.default(true)
+
+    # Enables or skips container image creation and publishing.
+    - name: run_containerize
+      type: String
+      description: Run containerization.
+      value: <+input>.default(true)
+
+    # Controls release tag creation.
+    # Disabled by default for normal developer builds.
+    - name: run_release_tag
+      type: String
+      description: Run release tagging after approval.
+      value: <+input>.default(false)
+
+    # Controls GitOps release promotion.
+    # Requires release tagging to be enabled.
+    - name: run_release_promotion
+      type: String
+      description: Run GitOps release promotion.
+      value: <+input>.default(false)
+
+  # ==========================================================
+  # DELIVERY STAGES
+  # Each stage invokes an independent child pipeline.
+  # Stages execute in dependency order.
+  # ==========================================================
+
+  stages:
+
+    # --------------------------------------------------------
+    # STAGE 1: BUILD AND VERIFY
+    # Responsible for:
+    # - Cloning the application repository.
+    # - Code quality and secret scanning.
+    # - Maven build and unit testing.
+    # - SAST and SCA security checks.
+    # - Producing the verified JAR artifact.
+    # --------------------------------------------------------
+    - stage:
+        name: Build and Verify
+        identifier: build_and_verify
+        type: Pipeline
+
+        # Execute only when enabled and previous execution
+        # status allows the stage to run.
+        when:
+          stageStatus: Success
+          condition: <+pipeline.variables.run_build_verify> == "true"
+
+        spec:
+          org: <+org.identifier>
+          project: <+project.identifier>
+
+          # Child pipeline responsible for Java CI.
+          pipeline: harness_app_build_verify_v2
+
+          inputs:
+            identifier: harness_app_build_verify_v2
+
+            # Forward the application branch to the build pipeline.
+            variables:
+              - name: branch
+                type: String
+                value: <+pipeline.variables.app_branch>
+
+          outputs: []
+
+    # --------------------------------------------------------
+    # STAGE 2: PACKAGE AND PUBLISH
+    # Responsible for:
+    # - Receiving the verified application artifact.
+    # - Packaging the application.
+    # - Publishing the artifact to the configured repository.
+    # --------------------------------------------------------
+    - stage:
+        name: Package and Publish
+        identifier: package_and_publish
+        type: Pipeline
+
+        when:
+          stageStatus: Success
+          condition: <+pipeline.variables.run_package_publish> == "true"
+
+        spec:
+          org: <+org.identifier>
+          project: <+project.identifier>
+
+          # Child pipeline responsible for artifact publishing.
+          pipeline: cicd_app_package_and_publish
+
+          inputs:
+            identifier: cicd_app_package_and_publish
+
+          outputs: []
+
+    # --------------------------------------------------------
+    # STAGE 3: CONTAINERIZE
+    # Responsible for:
+    # - Building the Docker/container image.
+    # - Scanning the image.
+    # - Publishing the image.
+    # - Generating image attestations.
+    # --------------------------------------------------------
+    - stage:
+        name: Containerize
+        identifier: containerize
+        type: Pipeline
+
+        when:
+          stageStatus: Success
+          condition: <+pipeline.variables.run_containerize> == "true"
+
+        spec:
+          org: <+org.identifier>
+          project: <+project.identifier>
+
+          # Child pipeline responsible for container delivery.
+          pipeline: cicd_app_containerize
+
+          inputs:
+            identifier: cicd_app_containerize
+
+          outputs: []
+
+    # --------------------------------------------------------
+    # STAGE 4: RELEASE TAG
+    # Responsible for:
+    # - Creating the approved application release tag.
+    # - Keeping release tagging disabled for normal CI builds.
+    # --------------------------------------------------------
+    - stage:
+        name: Release Tag
+        identifier: release_tag
+        type: Pipeline
+
+        when:
+          stageStatus: Success
+          condition: <+pipeline.variables.run_release_tag> == "true"
+
+        spec:
+          org: <+org.identifier>
+          project: <+project.identifier>
+
+          # Child pipeline responsible for release tagging.
+          pipeline: cicd_app_release_tag
+
+          inputs:
+            identifier: cicd_app_release_tag
+
+          outputs: []
+
+    # --------------------------------------------------------
+    # STAGE 5: RELEASE PROMOTION
+    # Responsible for:
+    # - Triggering GitOps release promotion.
+    # - Running only when release tagging is enabled.
+    # - Requiring preceding stages to succeed.
+    # --------------------------------------------------------
+    - stage:
+        name: Release Promotion
+        identifier: release_promotion
+        type: Pipeline
+
+        when:
+          stageStatus: Success
+          condition: <+pipeline.variables.run_release_promotion> == "true" && <+pipeline.variables.run_release_tag> == "true"
+
+        spec:
+          org: <+org.identifier>
+          project: <+project.identifier>
+
+          # Child pipeline responsible for GitOps promotion.
+          pipeline: cicd_release_promotion_trigger
+
+          inputs:
+            identifier: cicd_release_promotion_trigger
+
+          outputs: []
+
